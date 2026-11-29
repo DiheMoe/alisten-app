@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:alisten/app/desktop/desktop_window_control.dart';
 import 'package:alisten/shared/theme/alisten_colors.dart';
 import 'package:alisten/shared/theme/tokens.dart';
+import 'package:alisten/shared/ui/desktop_platform.dart';
 import 'package:alisten/shared/ui/window_chrome.dart';
 import 'package:flutter/widgets.dart';
 
@@ -11,12 +12,14 @@ const desktopTitleBarHeight = 36.0;
 // 与 Windows 11 自带的窗口按钮同宽。
 const _captionButtonWidth = 46.0;
 const desktopCaptionButtonsWidth = _captionButtonWidth * 3;
+
+// Windows 11 把窗口裁成圆角，关闭按钮的底色要跟着收进去；Linux 上窗口是直角。
 const _windowCornerRadius = 8.0;
 const _closeHoverColor = Color(0xFFC42B1C);
 const _closePressColor = Color(0xFFB32619);
 
-/// Windows 上没有系统标题栏：页面顶到窗口上沿，窗口按钮叠在右上角，页面经
-/// [WindowChrome] 得知要让出多宽。
+/// Windows 和 Linux 上没有系统标题栏：页面顶到窗口上沿，窗口按钮叠在右上角，
+/// 页面经 [WindowChrome] 得知要让出多宽。
 class DesktopWindowFrame extends StatefulWidget {
   const DesktopWindowFrame({
     required this.control,
@@ -107,7 +110,9 @@ class _DesktopWindowFrameState extends State<DesktopWindowFrame> {
                     key: const ValueKey('window-close'),
                     glyph: _CaptionGlyph.close,
                     semanticLabel: '关闭',
-                    cornerRadius: _maximized ? 0 : _windowCornerRadius,
+                    cornerRadius: isWindowsDesktop && !_maximized
+                        ? _windowCornerRadius
+                        : 0,
                     onPressed: () => unawaited(_control.close()),
                   ),
                 ],

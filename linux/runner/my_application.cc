@@ -1,9 +1,6 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
-#ifdef GDK_WINDOWING_X11
-#include <gdk/gdkx.h>
-#endif
 
 #include "flutter/generated_plugin_registrant.h"
 #include "tray_icon.h"
@@ -15,6 +12,11 @@ struct _MyApplication {
   FlMethodChannel* window_channel;
   TrayIcon* tray;
   gboolean minimize_to_tray_on_close;
+  // The latest button press: where a move of the window starts from, and the
+  // event GDK asks for to show the window menu.
+  GdkEvent* last_press;
+  guint press_signal;
+  gulong press_hook;
   // The size of the window while it is not maximised, and whether it is
   // maximised, kept for the next launch. The position is not kept: Wayland
   // does not let a window place itself.
@@ -148,6 +150,11 @@ static gboolean window_state_cb(GtkWidget* widget,
     self->window_maximized = maximized;
     self->window_state_changed = TRUE;
     schedule_save(self);
+    if (self->window_channel != nullptr) {
+      g_autoptr(FlValue) value = fl_value_new_bool(maximized);
+      fl_method_channel_invoke_method(self->window_channel, "maximizedChanged",
+                                      value, nullptr, nullptr, nullptr);
+    }
   }
   return FALSE;
 }
@@ -257,6 +264,50 @@ static gchar* tray_icon_path() {
   return g_build_filename(directory, "data", APPLICATION_ID ".png", nullptr);
 }
 
+static gboolean button_press_hook(GSignalInvocationHint* hint,
+                                  guint n_param_values,
+                                  const GValue* param_values,
+                                  gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  GdkEvent* event = static_cast<GdkEvent*>(g_value_get_boxed(&param_values[1]));
+  if (event != nullptr && event->type == GDK_BUTTON_PRESS) {
+    g_clear_pointer(&self->last_press, gdk_event_free);
+    self->last_press = gdk_event_copy(event);
+  }
+  return TRUE;
+}
+
+// The compositor keeps the pointer for a move or for the window menu and the
+// release never arrives. Flutter is told of it here, or it would take the
+// button for held and ignore the next press.
+static void release_last_press(MyApplication* self) {
+  GdkEvent* release = gdk_event_copy(self->last_press);
+  release->type = GDK_BUTTON_RELEASE;
+  gtk_main_do_event(release);
+  gdk_event_free(release);
+}
+
+static void start_dragging(MyApplication* self) {
+  if (self->window == nullptr || self->last_press == nullptr) {
+    return;
+  }
+  const GdkEventButton* press = &self->last_press->button;
+  gtk_window_begin_move_drag(self->window, press->button,
+                             static_cast<gint>(press->x_root),
+                             static_cast<gint>(press->y_root), press->time);
+  release_last_press(self);
+}
+
+static void show_window_menu(MyApplication* self) {
+  if (self->window == nullptr || self->last_press == nullptr) {
+    return;
+  }
+  GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(self->window));
+  if (gdk_window_show_window_menu(gdk_window, self->last_press)) {
+    release_last_press(self);
+  }
+}
+
 static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* method_call,
                                   gpointer user_data) {
@@ -276,10 +327,33 @@ static void window_method_call_cb(FlMethodChannel* channel,
     g_autoptr(FlValue) shown =
         fl_value_new_bool(tray_icon_is_shown(self->tray));
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(shown));
+  } else if (g_str_equal(method, "isMaximized")) {
+    // What the window is about to be while it is not shown yet.
+    g_autoptr(FlValue) maximized = fl_value_new_bool(self->window_maximized);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(maximized));
   } else if (self->window == nullptr) {
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_str_equal(method, "showWindow")) {
     show_window(self, nullptr, GDK_CURRENT_TIME);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_str_equal(method, "startDragging")) {
+    start_dragging(self);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_str_equal(method, "showSystemMenu")) {
+    show_window_menu(self);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_str_equal(method, "minimizeWindow")) {
+    gtk_window_iconify(self->window);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_str_equal(method, "toggleMaximize")) {
+    if (gtk_window_is_maximized(self->window)) {
+      gtk_window_unmaximize(self->window);
+    } else {
+      gtk_window_maximize(self->window);
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_str_equal(method, "closeWindow")) {
+    gtk_window_close(self->window);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
@@ -307,32 +381,23 @@ static void my_application_activate(GApplication* application) {
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   self->window = window;
 
-  // Use a header bar when running in GNOME as this is the common style used
-  // by applications and is the setup most users will be using (e.g. Ubuntu
-  // desktop).
-  // If running on X and not using GNOME then just use a traditional title bar
-  // in case the window manager does more exotic layout, e.g. tiling.
-  // If running on Wayland assume the header bar will work (may need changing
-  // if future cases occur).
-  gboolean use_header_bar = TRUE;
-#ifdef GDK_WINDOWING_X11
-  GdkScreen* screen = gtk_window_get_screen(window);
-  if (GDK_IS_X11_SCREEN(screen)) {
-    const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
-    if (g_strcmp0(wm_name, "GNOME Shell") != 0) {
-      use_header_bar = FALSE;
-    }
-  }
-#endif
-  if (use_header_bar) {
-    GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-    gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Alisten");
-    gtk_header_bar_set_show_close_button(header_bar, TRUE);
-    gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
-  } else {
-    gtk_window_set_title(window, "Alisten");
-  }
+  // The page reaches the top of the window and draws the window buttons
+  // itself. A title bar widget that is never shown takes away both GTK's title
+  // bar and the window manager's, and GTK still gives the window its resize
+  // borders and, where the display can draw one, its shadow.
+  gtk_window_set_titlebar(window, gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0));
+  gtk_window_set_title(window, "Alisten");
+  // The page is square to its corners; the theme's rounded ones would cut the
+  // outline of the window short of them.
+  g_autoptr(GtkCssProvider) square = gtk_css_provider_new();
+  gtk_css_provider_load_from_data(square, "decoration { border-radius: 0; }",
+                                  -1, nullptr);
+  gtk_style_context_add_provider(
+      gtk_widget_get_style_context(GTK_WIDGET(window)),
+      GTK_STYLE_PROVIDER(square), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  self->press_signal = g_signal_lookup("button-press-event", GTK_TYPE_WIDGET);
+  self->press_hook = g_signal_add_emission_hook(
+      self->press_signal, 0, button_press_hook, self, nullptr);
 
   load_window_state(self);
   const MonitorRoom room =
@@ -434,6 +499,11 @@ static void my_application_shutdown(GApplication* application) {
   save_changed_window_state(self);
   g_clear_pointer(&self->tray, tray_icon_free);
   g_clear_object(&self->window_channel);
+  if (self->press_hook != 0) {
+    g_signal_remove_emission_hook(self->press_signal, self->press_hook);
+    self->press_hook = 0;
+  }
+  g_clear_pointer(&self->last_press, gdk_event_free);
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }

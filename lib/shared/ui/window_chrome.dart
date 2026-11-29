@@ -64,7 +64,7 @@ class WindowChrome extends InheritedWidget {
   final WindowChromeData data;
 
   static WindowChromeData of(BuildContext context) {
-    if (!isWindowsDesktop) return const WindowChromeData.none();
+    if (!hasWindowControl) return const WindowChromeData.none();
     return context.dependOnInheritedWidgetOfExactType<WindowChrome>()?.data ??
         const WindowChromeData.none();
   }
@@ -127,7 +127,7 @@ class WindowDragBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isWindowsDesktop) return child;
+    if (!hasWindowControl) return child;
     return Stack(
       children: [
         const Positioned.fill(child: WindowDragArea()),

@@ -140,7 +140,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (isWindowsDesktop) const WindowDragStrip(),
+            if (hasWindowControl) const WindowDragStrip(),
             Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

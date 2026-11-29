@@ -74,7 +74,7 @@ class AlistenScaffold extends StatelessWidget {
                 (OverBackdrop.of(context)
                     ? const SizedBox.shrink()
                     : ColoredBox(color: theme.colorScheme.surface)),
-            if (isWindowsDesktop) const WindowDragStrip(),
+            if (hasWindowControl) const WindowDragStrip(),
             LayoutBuilder(
               builder: (context, constraints) {
                 final width = math.min(constraints.maxWidth, contentMaxWidth);

@@ -311,7 +311,7 @@ final class _AlistenAppState extends ConsumerState<AlistenApp> {
                 routerConfig: router,
                 builder: (context, child) {
                   final page = ToastHost(controller: toasts, child: child!);
-                  if (!isWindowsDesktop) return page;
+                  if (!hasWindowControl) return page;
                   return DesktopWindowFrame(
                     control: ref.watch(desktopWindowControlProvider),
                     child: page,

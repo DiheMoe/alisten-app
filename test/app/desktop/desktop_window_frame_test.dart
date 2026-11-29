@@ -13,10 +13,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../app_test_harness.dart';
 
+// 没有系统标题栏、由应用自己画窗口按钮的系统。
+const _ownTitleBar = TargetPlatformVariant({
+  TargetPlatform.windows,
+  TargetPlatform.linux,
+});
+
 void main() {
   testWidgets(
-    'on Windows exposes WindowChrome without adding top padding and wires '
-    'caption buttons + close corner clipping',
+    'exposes WindowChrome without adding top padding and wires the caption '
+    'buttons',
     (tester) async {
       final control = FakeWindowControl();
       double? childTopPadding;
@@ -56,9 +62,12 @@ void main() {
                   .decoration!
               as BoxDecoration;
 
+      // Windows 11 的窗口是圆角，Linux 上这里是直角。
       expect(
         closeDecoration().borderRadius,
-        const BorderRadius.only(topRight: Radius.circular(8)),
+        defaultTargetPlatform == TargetPlatform.windows
+            ? const BorderRadius.only(topRight: Radius.circular(8))
+            : BorderRadius.zero,
       );
 
       await tester.tap(find.byKey(const ValueKey('window-minimize')));
@@ -74,7 +83,7 @@ void main() {
       expect(find.bySemanticsLabel('最大化'), findsNothing);
       expect(closeDecoration().borderRadius, BorderRadius.zero);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    variant: _ownTitleBar,
   );
 
   group('the top bar of a page under the merged title bar', () {
@@ -115,7 +124,6 @@ void main() {
 
     // 标题和按钮之间的空白。
     const blank = Offset(400, 20);
-    final windows = TargetPlatformVariant.only(TargetPlatform.windows);
 
     testWidgets('keeps its buttons clear of the window buttons, and they '
         'still take clicks', (tester) async {
@@ -131,7 +139,7 @@ void main() {
       await tester.tap(action);
       expect(pressed, 1);
       expect(control.startDraggingCalls, 0);
-    }, variant: windows);
+    }, variant: _ownTitleBar);
 
     testWidgets('moves the window when dragged by its blank part', (
       tester,
@@ -144,7 +152,7 @@ void main() {
       await drag.moveBy(const Offset(10, 0));
       await drag.up();
       expect(control.startDraggingCalls, 1);
-    }, variant: windows);
+    }, variant: _ownTitleBar);
 
     testWidgets('maximizes on a double click as slow as Windows allows, and '
         'not on two separate clicks', (tester) async {
@@ -162,7 +170,7 @@ void main() {
       await click(const Duration(seconds: 2));
       await click(const Duration(seconds: 3));
       expect(control.toggleMaximizeCalls, 1);
-    }, variant: windows);
+    }, variant: _ownTitleBar);
 
     testWidgets('opens the system menu on a right click', (tester) async {
       await pump(tester);
@@ -173,16 +181,18 @@ void main() {
       await right.down(blank);
       await right.up();
       expect(control.showSystemMenuCalls, 1);
-    }, variant: windows);
+    }, variant: _ownTitleBar);
   });
 
-  testWidgets('the window buttons are only there on Windows', (tester) async {
+  testWidgets('the window buttons are only there on Windows and Linux', (
+    tester,
+  ) async {
     await pumpAlistenApp(tester);
     expect(
       find.byKey(const ValueKey('window-close')),
-      defaultTargetPlatform == TargetPlatform.windows
+      _ownTitleBar.values.contains(defaultTargetPlatform)
           ? findsOneWidget
           : findsNothing,
     );
-  }, variant: TargetPlatformVariant.desktop());
+  }, variant: TargetPlatformVariant.all());
 }

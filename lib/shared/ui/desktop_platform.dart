@@ -12,7 +12,7 @@ bool get isDesktopPlatform {
 @pragma('vm:platform-const-if', !kDebugMode)
 bool get isWindowsDesktop => defaultTargetPlatform == TargetPlatform.windows;
 
-/// 原生壳把窗口交给应用自己管的系统：窗口可以收进托盘，再由应用叫出来。
+/// 原生壳把窗口交给应用自己管的系统：没有系统标题栏，窗口可以收进托盘。
 @pragma('vm:platform-const-if', !kDebugMode)
 bool get hasWindowControl {
   final platform = defaultTargetPlatform;

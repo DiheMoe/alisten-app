@@ -197,7 +197,7 @@ class _DesktopRoomShellState extends ConsumerState<DesktopRoomShell>
               fit: StackFit.expand,
               children: [
                 FlowingCoverBackdrop(url: inRoom ? cover : null),
-                if (isWindowsDesktop) const WindowDragStrip(),
+                if (hasWindowControl) const WindowDragStrip(),
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final panelWidth = (constraints.maxWidth * 0.27).clamp(
