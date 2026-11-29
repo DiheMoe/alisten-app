@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:alisten/shared/theme/alisten_colors.dart';
 import 'package:alisten/shared/theme/tokens.dart';
 import 'package:alisten/shared/ui/cover_images.dart';
+import 'package:alisten/shared/ui/page_gradient.dart';
 import 'package:flutter/material.dart';
 
 class CoverBackdrop extends StatelessWidget {
@@ -34,7 +35,7 @@ class CoverBackdrop extends StatelessWidget {
           ),
         ),
         ?child,
-        DecoratedBox(decoration: BoxDecoration(gradient: colors.scrim)),
+        PageGradient(gradient: colors.scrim),
       ],
     );
   }

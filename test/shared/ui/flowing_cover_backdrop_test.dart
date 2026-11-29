@@ -116,6 +116,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('on desktop the ground under the cover is left out once the '
+      'cover has faded in and hides it', (tester) async {
+    final png = (await tester.runAsync(_png))!;
+    final ground = find.descendant(
+      of: find.byType(FlowingCoverBackdrop),
+      matching: find.byType(ColoredBox),
+    );
+
+    await tester.pumpWidget(backdrop(png, 'https://cover/a'));
+    await _finishLoading(tester);
+    expect(ground, findsOneWidget);
+
+    await tester.pump(_second);
+    expect(ground, findsNothing);
+
+    // 封面开始淡出、不再盖满时底色回来。
+    await tester.pumpWidget(backdrop(png, null));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(ground, findsOneWidget);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('phones keep the ground under the cover', (tester) async {
+    final png = (await tester.runAsync(_png))!;
+
+    await tester.pumpWidget(backdrop(png, 'https://cover/a'));
+    await _finishLoading(tester);
+    await tester.pump(_second);
+
+    expect(
+      find.descendant(
+        of: find.byType(FlowingCoverBackdrop),
+        matching: find.byType(ColoredBox),
+      ),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.mobile());
+
   testWidgets('the flow stands still when animations are removed', (
     tester,
   ) async {

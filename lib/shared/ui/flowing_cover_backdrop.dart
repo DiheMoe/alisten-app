@@ -7,6 +7,8 @@ import 'package:alisten/shared/theme/tokens.dart';
 import 'package:alisten/shared/ui/aurora_background.dart';
 import 'package:alisten/shared/ui/cover_backdrop.dart';
 import 'package:alisten/shared/ui/cover_images.dart';
+import 'package:alisten/shared/ui/desktop_platform.dart';
+import 'package:alisten/shared/ui/page_gradient.dart';
 import 'package:alisten/shared/ui/visible_frames.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -248,10 +250,13 @@ class _FlowingCoverBackdropState extends State<FlowingCoverBackdrop>
     final shader = _shader;
     final hasFlow = image != null && shader != null;
     final hasStill = image != null && _shaderFailed;
+    // 淡入完成后封面不透明，底色被完全盖住；桌面上不必每帧再铺一遍，理由同
+    // [PageGradient]。
+    final covered = isDesktopPlatform && hasFlow && _alpha >= 1;
     return Stack(
       fit: StackFit.expand,
       children: [
-        ColoredBox(color: Theme.of(context).colorScheme.surface),
+        if (!covered) ColoredBox(color: Theme.of(context).colorScheme.surface),
         if (!hasStill && (!hasFlow || _alpha < 1)) const AuroraBackground(),
         if (hasFlow)
           RepaintBoundary(
@@ -272,7 +277,7 @@ class _FlowingCoverBackdropState extends State<FlowingCoverBackdrop>
             fit: BoxFit.cover,
             filterQuality: FilterQuality.medium,
           ),
-        DecoratedBox(decoration: BoxDecoration(gradient: colors.scrim)),
+        PageGradient(gradient: colors.scrim),
       ],
     );
   }
