@@ -85,7 +85,6 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      RELEASE_CERT_SHA256: ${{ needs.android.outputs.cert-sha256 }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -98,27 +97,16 @@ jobs:
         run: |
           (cd symbols && zip -qr "../Alisten-$VERSION-symbols.zip" .)
           rm -r symbols
-          cert="$(printf '%s' "$RELEASE_CERT_SHA256" | sed 's/../&:/g; s/:$//' | tr a-f A-F)"
-          cat > "$RUNNER_TEMP/assets.md" <<EOF
-          - \`Alisten-$VERSION-arm64-v8a.apk\`：Android 64 位 ARM 安装包，正式签名，证书 SHA-256 \`$cert\`。
-          - \`Alisten-$VERSION-armeabi-v7a.apk\`：Android 32 位 ARM 安装包，适用于部分安卓电视，正式签名，证书 SHA-256 \`$cert\`。
-          - \`Alisten-$VERSION-ios-unsigned.ipa\`：iOS 安装包，未签名，需要用 AltStore、SideStore 或 Sideloadly 以自己的 Apple ID 重签后安装。
-          - \`Alisten-$VERSION-x86_64.AppImage\`：Linux 64 位应用，加上可执行权限后直接运行。需要系统已安装 mpv、GTK 3、libsecret 和 WebKitGTK 4.1。
-          - \`Alisten-$VERSION-windows-x64.zip\`：Windows 64 位应用，解压后运行 \`Alisten-v$VERSION\` 文件夹里的 \`alisten.exe\`，不需要安装。
-          - \`Alisten-$VERSION-symbols.zip\`：本次构建的调试符号和 Android R8 映射，用于还原崩溃堆栈，普通用户不需要下载。
-          EOF
-          notes="$RUNNER_TEMP/assets.md"
-          draft="--draft"
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
           annotated_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
             --jq 'select(.object.type == "tag") | .object.sha')"
           if [ -n "$annotated_tag" ]; then
             gh api "repos/$GITHUB_REPOSITORY/git/tags/$annotated_tag" --jq .message \
-              | sed '/^-----BEGIN [A-Z]* SIGNATURE-----$/,$d' > "$RUNNER_TEMP/tag-notes.md"
-            if grep -q '[^[:space:]]' "$RUNNER_TEMP/tag-notes.md"; then
-              notes="$RUNNER_TEMP/tag-notes.md"
-              draft=""
-            fi
+              | sed '/^-----BEGIN [A-Z]* SIGNATURE-----$/,$d' > "$notes"
           fi
+          draft=""
+          grep -q '[^[:space:]]' "$notes" || draft="--draft"
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" $draft --verify-tag $prerelease \
