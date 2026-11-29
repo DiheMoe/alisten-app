@@ -1,3 +1,3 @@
-const appVersion = '1.6.7+20';
+const appVersion = '1.6.8+21';
 
 final appUserAgent = 'Alisten/${appVersion.split('+').first}';
