@@ -8,6 +8,7 @@ import 'package:alisten/features/identity/index.dart';
 import 'package:alisten/features/settings/application/image_cache.dart';
 import 'package:alisten/features/settings/application/settings_controller.dart';
 import 'package:alisten/features/settings/application/settings_state.dart';
+import 'package:alisten/features/settings/application/system_settings.dart';
 import 'package:alisten/features/settings/presentation/settings_rows.dart';
 import 'package:alisten/features/update/index.dart';
 import 'package:alisten/shared/theme/alisten_colors.dart';
@@ -111,6 +112,9 @@ class AppearanceSettingsScreen extends ConsumerWidget {
         (state) => state.value.minimizeToTrayOnClose,
       ),
     );
+    final canMinimizeToTray =
+        isDesktopPlatform &&
+        (ref.watch(canMinimizeToTrayProvider).value ?? false);
     final controller = ref.read(settingsControllerProvider.notifier);
     return SectionPage(
       title: SettingsSection.appearance.title,
@@ -149,7 +153,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             ),
           ],
         ),
-        if (isWindowsDesktop)
+        if (canMinimizeToTray)
           SettingsGroup(
             title: '窗口',
             children: [

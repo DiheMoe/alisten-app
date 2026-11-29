@@ -6,11 +6,15 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "tray_icon.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* window;
+  FlMethodChannel* window_channel;
+  TrayIcon* tray;
+  gboolean minimize_to_tray_on_close;
   // The size of the window while it is not maximised, and whether it is
   // maximised, kept for the next launch. The position is not kept: Wayland
   // does not let a window place itself.
@@ -31,6 +35,7 @@ static const gint kMaxSide = 16384;
 static const guint kSaveDelayMs = 500;
 static const gint kPanelShare = 10;
 static const gchar kWindowGroup[] = "window";
+static const gchar kWindowChannel[] = "moe.dihe.alisten/window";
 
 static gchar* window_state_path() {
   return g_build_filename(g_get_user_config_dir(), APPLICATION_ID,
@@ -132,6 +137,11 @@ static gboolean window_state_cb(GtkWidget* widget,
                                 GdkEventWindowState* event,
                                 gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  // A window hidden in the tray is still maximised or not, whatever its state
+  // says while it is withdrawn.
+  if ((event->new_window_state & GDK_WINDOW_STATE_WITHDRAWN) != 0) {
+    return FALSE;
+  }
   const gboolean maximized =
       (event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
   if (maximized != self->window_maximized) {
@@ -195,8 +205,86 @@ static void monitors_changed_cb(GdkScreen* screen, gpointer user_data) {
   apply_min_size(GTK_WIDGET(user_data));
 }
 
+// Runs before Flutter's own handler, which quits the app.
+static gboolean window_delete_cb(GtkWidget* widget,
+                                 GdkEvent* event,
+                                 gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (!self->minimize_to_tray_on_close || !tray_icon_is_shown(self->tray)) {
+    return FALSE;
+  }
+  gtk_widget_hide(widget);
+  return TRUE;
+}
+
 static void window_destroy_cb(GtkWidget* widget, gpointer user_data) {
   MY_APPLICATION(user_data)->window = nullptr;
+}
+
+// A window is only given the focus for proof that the user asked: on Wayland
+// a token from whoever holds the focus, on X11 the time of the click. The tray
+// passes both along; GTK applies the token when the window is presented.
+static void show_window(MyApplication* self,
+                        const gchar* activation_token,
+                        guint32 timestamp) {
+  if (self->window == nullptr) {
+    return;
+  }
+  // A window hidden while it was minimised is shown minimised again on X11.
+  gtk_window_deiconify(self->window);
+  if (activation_token != nullptr) {
+    gtk_window_set_startup_id(self->window, activation_token);
+  }
+  gtk_window_present_with_time(self->window, timestamp);
+}
+
+static void tray_open_cb(const gchar* activation_token,
+                         guint32 timestamp,
+                         gpointer user_data) {
+  show_window(MY_APPLICATION(user_data), activation_token, timestamp);
+}
+
+static void tray_quit_cb(gpointer user_data) {
+  g_application_quit(G_APPLICATION(user_data));
+}
+
+static gchar* tray_icon_path() {
+  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
+  if (executable == nullptr) {
+    return nullptr;
+  }
+  g_autofree gchar* directory = g_path_get_dirname(executable);
+  return g_build_filename(directory, "data", APPLICATION_ID ".png", nullptr);
+}
+
+static void window_method_call_cb(FlMethodChannel* channel,
+                                  FlMethodCall* method_call,
+                                  gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  FlValue* args = fl_method_call_get_args(method_call);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (g_str_equal(method, "setMinimizeToTrayOnClose")) {
+    if (fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      self->minimize_to_tray_on_close = fl_value_get_bool(args);
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    } else {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "INVALID_ARGUMENT", "Expected a boolean", nullptr));
+    }
+  } else if (g_str_equal(method, "isTrayAvailable")) {
+    g_autoptr(FlValue) shown =
+        fl_value_new_bool(tray_icon_is_shown(self->tray));
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(shown));
+  } else if (self->window == nullptr) {
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_str_equal(method, "showWindow")) {
+    show_window(self, nullptr, GDK_CURRENT_TIME);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(method_call, response, nullptr);
 }
 
 // Called when first Flutter frame received.
@@ -210,9 +298,8 @@ static void my_application_activate(GApplication* application) {
 
   // A second launch (for example the browser handing back a link) shows the
   // window that is already there.
-  GList* windows = gtk_application_get_windows(GTK_APPLICATION(application));
-  if (windows) {
-    gtk_window_present(GTK_WINDOW(windows->data));
+  if (self->window != nullptr) {
+    show_window(self, nullptr, GDK_CURRENT_TIME);
     return;
   }
 
@@ -260,6 +347,7 @@ static void my_application_activate(GApplication* application) {
                    self);
   g_signal_connect(window, "window-state-event", G_CALLBACK(window_state_cb),
                    self);
+  g_signal_connect(window, "delete-event", G_CALLBACK(window_delete_cb), self);
   g_signal_connect(window, "destroy", G_CALLBACK(window_destroy_cb), self);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
@@ -286,6 +374,20 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->window_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), kWindowChannel,
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->window_channel, window_method_call_cb, self, nullptr);
+
+  GDBusConnection* session_bus = g_application_get_dbus_connection(application);
+  if (session_bus != nullptr) {
+    g_autofree gchar* icon_path = tray_icon_path();
+    self->tray =
+        tray_icon_new(session_bus, icon_path, tray_open_cb, tray_quit_cb, self);
+  }
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -330,6 +432,8 @@ static void my_application_shutdown(GApplication* application) {
     self->save_timeout = 0;
   }
   save_changed_window_state(self);
+  g_clear_pointer(&self->tray, tray_icon_free);
+  g_clear_object(&self->window_channel);
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -338,6 +442,8 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_pointer(&self->tray, tray_icon_free);
+  g_clear_object(&self->window_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

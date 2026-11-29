@@ -41,12 +41,16 @@ final class FakeSystemSettings implements SystemSettings {
   final List<bool> minimizeToTrayOnCloseCalls = [];
 
   bool opens = true;
+  bool trayAvailable = true;
 
   @override
   Future<bool> openNotificationSettings() async {
     notificationSettingsOpened++;
     return opens;
   }
+
+  @override
+  Future<bool> canMinimizeToTray() async => trayAvailable;
 
   @override
   Future<void> setMinimizeToTrayOnClose(bool enabled) async {

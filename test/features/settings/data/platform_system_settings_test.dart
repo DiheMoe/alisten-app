@@ -88,16 +88,91 @@ void main() {
     expect(calls, [('setMinimizeToTrayOnClose', true)]);
   });
 
-  test('on non-Windows window tray calls do not touch the channel', () async {
+  test('on Linux window tray calls go through the window channel', () async {
+    final calls = <(String, Object?)>[];
+    messenger.setMockMethodCallHandler(windowChannel, (call) async {
+      calls.add((call.method, call.arguments));
+      return null;
+    });
+
+    final settings = PlatformSystemSettings(
+      android: false,
+      windows: false,
+      linux: true,
+    );
+    await settings.setMinimizeToTrayOnClose(true);
+
+    expect(calls, [('setMinimizeToTrayOnClose', true)]);
+  });
+
+  test('on phones window tray calls do not touch the channel', () async {
     var called = false;
     messenger.setMockMethodCallHandler(windowChannel, (call) async {
       called = true;
       return null;
     });
 
-    final settings = PlatformSystemSettings(android: false, windows: false);
+    final settings = PlatformSystemSettings(
+      android: false,
+      windows: false,
+      linux: false,
+    );
     await settings.setMinimizeToTrayOnClose(true);
+    final available = await settings.canMinimizeToTray();
 
     expect(called, isFalse);
+    expect(available, isFalse);
+  });
+
+  test('on Windows the window can always go to the tray', () async {
+    var called = false;
+    messenger.setMockMethodCallHandler(windowChannel, (call) async {
+      called = true;
+      return false;
+    });
+
+    final settings = PlatformSystemSettings(
+      android: false,
+      windows: true,
+      linux: false,
+    );
+
+    expect(await settings.canMinimizeToTray(), isTrue);
+    expect(called, isFalse);
+  });
+
+  test('on Linux the runner says whether the session shows a tray', () async {
+    final calls = <String>[];
+    Object? answer = true;
+    messenger.setMockMethodCallHandler(windowChannel, (call) async {
+      calls.add(call.method);
+      return answer;
+    });
+    final settings = PlatformSystemSettings(
+      android: false,
+      windows: false,
+      linux: true,
+    );
+
+    expect(await settings.canMinimizeToTray(), isTrue);
+    answer = false;
+    expect(await settings.canMinimizeToTray(), isFalse);
+    expect(calls, ['isTrayAvailable', 'isTrayAvailable']);
+  });
+
+  test('on Linux a runner that cannot answer has no tray', () async {
+    final settings = PlatformSystemSettings(
+      android: false,
+      windows: false,
+      linux: true,
+    );
+
+    expect(await settings.canMinimizeToTray(), isFalse);
+
+    messenger.setMockMethodCallHandler(
+      windowChannel,
+      (call) async => throw PlatformException(code: 'failed'),
+    );
+    expect(await settings.canMinimizeToTray(), isFalse);
   });
 }

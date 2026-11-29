@@ -10,9 +10,11 @@ final class PlatformSystemSettings implements SystemSettings {
   PlatformSystemSettings({
     bool? android,
     bool? windows,
+    bool? linux,
     this._launch = launchUrl,
   }) : _android = android ?? Platform.isAndroid,
-       _windows = windows ?? Platform.isWindows;
+       _windows = windows ?? Platform.isWindows,
+       _linux = linux ?? Platform.isLinux;
 
   static const _channel = MethodChannel('moe.dihe.alisten/system_settings');
   static const _windowChannel = MethodChannel('moe.dihe.alisten/window');
@@ -22,6 +24,7 @@ final class PlatformSystemSettings implements SystemSettings {
 
   final bool _android;
   final bool _windows;
+  final bool _linux;
   final Future<bool> Function(Uri uri) _launch;
 
   @override
@@ -39,9 +42,24 @@ final class PlatformSystemSettings implements SystemSettings {
     }
   }
 
+  // Windows 的托盘总在；Linux 要看桌面环境，由原生壳回答。
+  @override
+  Future<bool> canMinimizeToTray() async {
+    if (_windows) return true;
+    if (!_linux) return false;
+    try {
+      return await _windowChannel.invokeMethod<bool>('isTrayAvailable') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   @override
   Future<void> setMinimizeToTrayOnClose(bool enabled) async {
-    if (!_windows) return;
+    if (!_windows && !_linux) return;
     try {
       await _windowChannel.invokeMethod<void>(
         'setMinimizeToTrayOnClose',

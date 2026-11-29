@@ -1314,16 +1314,58 @@ void main() {
     );
   });
 
-  testWidgets('minimize-to-tray option is hidden on non-Windows platforms', (
-    tester,
-  ) async {
+  testWidgets('minimize-to-tray option is hidden on phones', (tester) async {
     await _openSettings(tester, at: SettingsSection.appearance);
 
     expect(find.text('关闭时最小化到托盘'), findsNothing);
   });
 
   testWidgets(
-    'on Windows the appearance settings toggle minimize-to-tray on close',
+    'on a desktop without a tray the minimize-to-tray option is hidden',
+    (tester) async {
+      final systemSettings = FakeSystemSettings()..trayAvailable = false;
+      tester.view
+        ..physicalSize = const Size(1280, 840)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpAlistenApp(tester, systemSettings: systemSettings);
+      appContainer(tester).read(routerProvider).go('/settings/appearance');
+      await tester.pumpAndSettle();
+
+      expect(find.text('逐字歌词'), findsOneWidget);
+      expect(find.text('关闭时最小化到托盘'), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'the tray is asked about again each time the appearance settings open',
+    (tester) async {
+      final systemSettings = FakeSystemSettings()..trayAvailable = false;
+      tester.view
+        ..physicalSize = const Size(1280, 840)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpAlistenApp(tester, systemSettings: systemSettings);
+      final router = appContainer(tester).read(routerProvider);
+      router.go('/settings/appearance');
+      await tester.pumpAndSettle();
+      expect(find.text('关闭时最小化到托盘'), findsNothing);
+
+      router.go('/settings/notifications');
+      await tester.pumpAndSettle();
+      systemSettings.trayAvailable = true;
+      router.go('/settings/appearance');
+      await tester.pumpAndSettle();
+
+      expect(find.text('关闭时最小化到托盘'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'on a desktop with a tray the appearance settings toggle minimize-to-tray '
+    'on close',
     (tester) async {
       final systemSettings = FakeSystemSettings();
       tester.view
@@ -1349,6 +1391,9 @@ void main() {
       );
       expect(systemSettings.minimizeToTrayOnCloseCalls, [false, true]);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
   );
 }

@@ -76,7 +76,7 @@ void main() {
   });
 
   testWidgets(
-    'on Windows a reminder brings back the window, which may be in the tray',
+    'a reminder brings back a desktop window, which may be in the tray',
     (tester) async {
       final (:gateway, location: _) = await _open(tester);
       final window = appContainer(
@@ -87,7 +87,10 @@ void main() {
 
       expect(window.showCalls, 1);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
   );
 
   testWidgets('a reminder of another server goes back to the lobby and says '

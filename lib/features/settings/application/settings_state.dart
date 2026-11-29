@@ -39,7 +39,7 @@ final class LocalSettings {
   /// 有逐字时间的歌按字点亮正在唱的部分；关掉后整行高亮。
   final bool lyricWords;
 
-  /// Windows 上点关闭按钮时隐藏到系统托盘而非退出。
+  /// 桌面上点关闭按钮时隐藏到系统托盘而非退出。
   final bool minimizeToTrayOnClose;
 
   LocalSettings copyWith({
