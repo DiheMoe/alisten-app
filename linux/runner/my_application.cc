@@ -10,12 +10,15 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* window;
   // The size of the window while it is not maximised, and whether it is
   // maximised, kept for the next launch. The position is not kept: Wayland
   // does not let a window place itself.
   gint window_width;
   gint window_height;
   gboolean window_maximized;
+  gboolean window_state_changed;
+  guint save_timeout;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -25,6 +28,8 @@ static const gint kDefaultHeight = 840;
 static const gint kMinWidth = 960;
 static const gint kMinHeight = 600;
 static const gint kMaxSide = 16384;
+static const guint kSaveDelayMs = 500;
+static const gint kPanelShare = 10;
 static const gchar kWindowGroup[] = "window";
 
 static gchar* window_state_path() {
@@ -68,30 +73,130 @@ static void save_window_state(MyApplication* self) {
   g_key_file_save_to_file(file, path, nullptr);
 }
 
+// The size is read once the window has settled, not as each size arrives: a
+// window being maximised gets its new size before it is told it is maximised,
+// and that size is not the one to come back to.
+static void read_window_size(MyApplication* self) {
+  if (self->window == nullptr || self->window_maximized) {
+    return;
+  }
+  GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(self->window));
+  const int not_free = GDK_WINDOW_STATE_WITHDRAWN | GDK_WINDOW_STATE_MAXIMIZED |
+                       GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_TILED;
+  if (gdk_window == nullptr ||
+      (gdk_window_get_state(gdk_window) & not_free) != 0) {
+    return;
+  }
+  gint width = 0;
+  gint height = 0;
+  gtk_window_get_size(self->window, &width, &height);
+  if (width != self->window_width || height != self->window_height) {
+    self->window_width = width;
+    self->window_height = height;
+    self->window_state_changed = TRUE;
+  }
+}
+
+static void save_changed_window_state(MyApplication* self) {
+  read_window_size(self);
+  if (self->window_state_changed) {
+    self->window_state_changed = FALSE;
+    save_window_state(self);
+  }
+}
+
+static gboolean save_timeout_cb(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->save_timeout = 0;
+  save_changed_window_state(self);
+  return G_SOURCE_REMOVE;
+}
+
+// The state is written shortly after it changes, not when the window closes:
+// the end of a session, or a kill, closes no window.
+static void schedule_save(MyApplication* self) {
+  if (self->save_timeout != 0) {
+    g_source_remove(self->save_timeout);
+  }
+  self->save_timeout = g_timeout_add(kSaveDelayMs, save_timeout_cb, self);
+}
+
 static gboolean window_configure_cb(GtkWidget* widget,
                                     GdkEventConfigure* event,
                                     gpointer user_data) {
-  MyApplication* self = MY_APPLICATION(user_data);
-  GtkWindow* window = GTK_WINDOW(widget);
-  if (!gtk_window_is_maximized(window)) {
-    gtk_window_get_size(window, &self->window_width, &self->window_height);
-  }
+  schedule_save(MY_APPLICATION(user_data));
   return FALSE;
 }
 
 static gboolean window_state_cb(GtkWidget* widget,
                                 GdkEventWindowState* event,
                                 gpointer user_data) {
-  MY_APPLICATION(user_data)->window_maximized =
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gboolean maximized =
       (event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+  if (maximized != self->window_maximized) {
+    self->window_maximized = maximized;
+    self->window_state_changed = TRUE;
+    schedule_save(self);
+  }
   return FALSE;
 }
 
-static gboolean window_delete_cb(GtkWidget* widget,
-                                 GdkEvent* event,
-                                 gpointer user_data) {
-  save_window_state(MY_APPLICATION(user_data));
-  return FALSE;
+// The work area of the largest monitor, and what the smallest one is sure to
+// leave for a window. Wayland does not say how much of a monitor panels and
+// docks take and gives the whole monitor as the work area; for the smallest
+// one a share of each side is then left for them.
+struct MonitorRoom {
+  gint smallest_width;
+  gint smallest_height;
+  gint largest_width;
+  gint largest_height;
+};
+
+static MonitorRoom monitor_room(GdkDisplay* display) {
+  MonitorRoom room = {G_MAXINT, G_MAXINT, 0, 0};
+  const gint count = gdk_display_get_n_monitors(display);
+  for (gint i = 0; i < count; i++) {
+    GdkMonitor* monitor = gdk_display_get_monitor(display, i);
+    GdkRectangle whole;
+    GdkRectangle usable;
+    gdk_monitor_get_geometry(monitor, &whole);
+    gdk_monitor_get_workarea(monitor, &usable);
+    if (usable.width <= 0 || usable.height <= 0) {
+      continue;
+    }
+    room.largest_width = MAX(room.largest_width, usable.width);
+    room.largest_height = MAX(room.largest_height, usable.height);
+    if (usable.width == whole.width && usable.height == whole.height) {
+      usable.width -= whole.width / kPanelShare;
+      usable.height -= whole.height / kPanelShare;
+    }
+    room.smallest_width = MIN(room.smallest_width, usable.width);
+    room.smallest_height = MIN(room.smallest_height, usable.height);
+  }
+  if (room.largest_width == 0) {
+    room.largest_width = G_MAXINT;
+    room.largest_height = G_MAXINT;
+  }
+  return room;
+}
+
+// The smallest size is held to what the smallest monitor can show, or the
+// bottom of the window would be out of reach there; which monitor the window
+// is on is not known before it is shown. It is asked of the view and not of
+// the window, whose own size takes in the shadow GTK draws around it.
+static void apply_min_size(GtkWidget* view) {
+  const MonitorRoom room = monitor_room(gtk_widget_get_display(view));
+  gtk_widget_set_size_request(view, MIN(kMinWidth, room.smallest_width),
+                              MIN(kMinHeight, room.smallest_height));
+}
+
+static void monitors_changed_cb(GdkScreen* screen, gpointer user_data) {
+  apply_min_size(GTK_WIDGET(user_data));
+}
+
+static void window_destroy_cb(GtkWidget* widget, gpointer user_data) {
+  MY_APPLICATION(user_data)->window = nullptr;
 }
 
 // Called when first Flutter frame received.
@@ -113,6 +218,7 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->window = window;
 
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
@@ -142,8 +248,11 @@ static void my_application_activate(GApplication* application) {
   }
 
   load_window_state(self);
-  gtk_window_set_default_size(window, self->window_width, self->window_height);
-  gtk_widget_set_size_request(GTK_WIDGET(window), kMinWidth, kMinHeight);
+  const MonitorRoom room =
+      monitor_room(gtk_widget_get_display(GTK_WIDGET(window)));
+  gtk_window_set_default_size(window,
+                              MIN(self->window_width, room.largest_width),
+                              MIN(self->window_height, room.largest_height));
   if (self->window_maximized) {
     gtk_window_maximize(window);
   }
@@ -151,7 +260,7 @@ static void my_application_activate(GApplication* application) {
                    self);
   g_signal_connect(window, "window-state-event", G_CALLBACK(window_state_cb),
                    self);
-  g_signal_connect(window, "delete-event", G_CALLBACK(window_delete_cb), self);
+  g_signal_connect(window, "destroy", G_CALLBACK(window_destroy_cb), self);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -163,6 +272,10 @@ static void my_application_activate(GApplication* application) {
   // for transparent.
   gdk_rgba_parse(&background_color, "#000000");
   fl_view_set_background_color(view, &background_color);
+  apply_min_size(GTK_WIDGET(view));
+  g_signal_connect_object(gtk_window_get_screen(window), "monitors-changed",
+                          G_CALLBACK(monitors_changed_cb), view,
+                          static_cast<GConnectFlags>(0));
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
@@ -211,9 +324,12 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
+  MyApplication* self = MY_APPLICATION(application);
+  if (self->save_timeout != 0) {
+    g_source_remove(self->save_timeout);
+    self->save_timeout = 0;
+  }
+  save_changed_window_state(self);
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
